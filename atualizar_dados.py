@@ -58,6 +58,51 @@ CONFIG = {
     },
 }
 
+# ---------------------------------------------------------------- acompanhamento de dezembro
+# Meta de RESPOSTAS no mês por ER + CSAT TOTAL do mês (média das dimensões) >= nota mínima.
+# A tabela abaixo veio pronta (São Luís, base 2.250 respostas a 96%); as demais ERs recebem meta
+# proporcional às respostas de novembro, na mesma escala da tabela (respostas da tabela / respostas de nov delas).
+DEZEMBRO = {
+    "mes": "2026-12",
+    "nota_min": 0.96,
+    "feriados": ["2026-12-25"],          # dias abertos: segunda a sábado, sem feriados
+    "dias_tabela": 28,                    # divisor da coluna "por dia aberto" da tabela recebida
+    "semanas": 4,
+    "tabela": {                           # cod: [respostas no mês, por semana, por dia aberto]
+        "21123": [686, 172, 25],
+        "21124": [867, 217, 31],
+        "21125": [699, 175, 25],
+    },
+}
+
+
+def _arred(x):
+    return int(x + 0.5)
+
+
+def metas_dezembro(df):
+    """Respostas de novembro por ER (contagem de pesquisas) -> metas de dezembro de todas as ERs com meta."""
+    nov = df[df["dia"].str.startswith("2026-11")].groupby("cod").size().to_dict()
+    tab = DEZEMBRO["tabela"]
+    base_nov = sum(nov.get(c, 0) for c in tab)
+    fator = sum(v[0] for v in tab.values()) / base_nov if base_nov else 0
+    metas = {}
+    for pr in CONFIG["pracas"].values():
+        for cod, papel in pr["unidades"].items():
+            if papel != "meta":
+                continue
+            if cod in tab:
+                m, s, d = tab[cod]
+                metas[cod] = {"mes": m, "semana": s, "dia": d, "fonte": "tabela", "nov": nov.get(cod, 0)}
+            else:
+                m = _arred(nov.get(cod, 0) * fator)
+                metas[cod] = {"mes": m, "semana": max(1 if m else 0, _arred(m / DEZEMBRO["semanas"])), "dia": max(1 if m else 0, _arred(m / DEZEMBRO["dias_tabela"])),
+                              "fonte": "proporcional", "nov": nov.get(cod, 0)}
+    print(f"dezembro: fator {fator:.3f} (tabela {sum(v[0] for v in tab.values())} / {base_nov} respostas de nov) · "
+          f"{len(metas)} ERs com meta, {sum(x['mes'] for x in metas.values())} respostas no total")
+    return dict(DEZEMBRO, fator=round(fator, 4), metas=metas)
+
+
 # Demais praças entram sozinhas pelo dCentros: toda loja Híbrida, Venda Direta ou HUB tem meta própria.
 CANAIS_DESAFIO = {"Híbrida", "Venda Direta", "HUB"}
 NOMES_PRACA = {"OCE": "OCE", "OMA": "OMA", "RN SUL": "RN Sul"}
@@ -276,6 +321,7 @@ def main():
         "cidades": [c for c, _ in sorted(cidade_idx.items(), key=lambda kv: kv[1])],
         "linhas_cidade": linhas_cidade,
         "ciclo": ciclo_pub,
+        "dezembro": metas_dezembro(df),
         "pessoas": sorted(pessoas.values(), key=lambda x: x["nome"]),
     }
     with open(os.path.join(PASTA, "dados.js"), "w", encoding="utf-8") as f:

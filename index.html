@@ -537,7 +537,9 @@ details.card>summary{margin:0}
   <section class="kpis" id="kpis" aria-live="polite"></section>
   <nav class="card vtabs" aria-label="Visões"><div class="in" id="vtabs"></div></nav>
 
-  <div id="vPlano" class="sec">
+  <div id="vDez" class="sec" hidden></div>
+
+  <div id="vPlano" class="sec" hidden>
     <section class="card" id="hojeBox" hidden></section>
     <section class="card">
       <div class="card-hd"><div class="hl"><span class="icchip t-warning"><i data-lucide="zap"></i></span><h2>Prioridades de hoje</h2></div></div>
@@ -666,11 +668,11 @@ const dow = (iso) => DOWL[new Date(iso+'T12:00:00Z').getUTCDay()];
 const esc = (s) => String(s).replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 // ---------- estado
-const PADRAO = { praca:'SLZ', meta:CFG.meta*100, base:'ano', baseData:CFG.inicio_base, entrega:CFG.entrega_entra, janela:CFG.janela_ritmo, fim:CFG.fim_plano, hub:'meta', er21767:'meta', regra:'media', heat:'resp', view:'plano', gvo:'', loja:'', aEr:'', aCid:'', aStatus:'pend', aAtv:'', aQ:'', aFone:true, aPag:0, aSub:'lista', aCont:'todos', aPesq:'ativa', aCiclo:'', aCDe:'', aCAte:'', aCResp:'todos', aAcSit:'todos', pPre:'', pIni:'', pFim:'', cPer:'ano', cDim:'todas', ePer:'ano', eOff:{}, cTema:null, cLim:12, baseline:CFG.baseline };
+const PADRAO = { praca:'SLZ', meta:CFG.meta*100, base:'ano', baseData:CFG.inicio_base, entrega:CFG.entrega_entra, janela:CFG.janela_ritmo, fim:CFG.fim_plano, hub:'meta', er21767:'meta', regra:'media', heat:'resp', view:'dez', gvo:'', loja:'', aEr:'', aCid:'', aStatus:'pend', aAtv:'', aQ:'', aFone:true, aPag:0, aSub:'lista', aCont:'todos', aPesq:'ativa', aCiclo:'', aCDe:'', aCAte:'', aCResp:'todos', aAcSit:'todos', pPre:'', pIni:'', pFim:'', cPer:'ano', cDim:'todas', ePer:'ano', eOff:{}, cTema:null, cLim:12, baseline:CFG.baseline };
 let S = Object.assign({}, PADRAO);
-try { const s = JSON.parse(localStorage.getItem('csat_desafio_estado')||'null'); if (s) S = Object.assign(S, {praca:s.praca||S.praca, heat:s.heat||S.heat, view:(s.view && s.view !== 'premio') ? s.view : S.view}); } catch(e){}
+try { const s = JSON.parse(localStorage.getItem('csat_desafio_estado')||'null'); if (s) S = Object.assign(S, {praca:s.praca||S.praca, heat:s.heat||S.heat, view:(s.v === 2 && s.view && s.view !== 'premio') ? s.view : S.view}); } catch(e){}
 try { const t = localStorage.getItem('csat_desafio_tema'); if (t) document.documentElement.dataset.theme = t; } catch(e){}
-const salvar = () => { try { localStorage.setItem('csat_desafio_estado', JSON.stringify({praca:S.praca, heat:S.heat, view:S.view})); } catch(e){} };
+const salvar = () => { try { localStorage.setItem('csat_desafio_estado', JSON.stringify({v:2, praca:S.praca, heat:S.heat, view:S.view})); } catch(e){} };
 
 const mesCorte = D.corte.slice(0,7)+'-01';
 function opts(s){
@@ -726,7 +728,7 @@ $('bTema').onclick = () => {
 };
 
 // ---------- cálculo
-let R = null;
+let R = null, DEZ_FORA = 0;
 const planejadas = (r) => r.unidades.filter((x) => x.papel==='meta');
 function corDe(r){ const m = {}; planejadas(r).forEach((x,i) => { m[x.cod] = SER[i % SER.length]; }); return m; }
 
@@ -743,7 +745,7 @@ function render(){
     $('hAtualBox').title = `Painel atualizado em ${g.slice(8,10)}/${g.slice(5,7)}/${g.slice(0,4)} às ${g.slice(11,16)} · última resposta do survey: ${u.slice(8,10)}/${u.slice(5,7)} às ${u.slice(11,16)}`; }
   $('hMeta').textContent = `Meta ${fP(p.meta,0)}`;
   _cacheDia = {}; renderFiltros();
-  const hz = renderHero(); renderVTabs(hz.fora);
+  const hz = renderHero(); DEZ_FORA = renderDezembro(); renderVTabs(hz.fora);
   renderCenarios(); renderPlano(); renderCascata(); renderHeat(); renderMult(); renderAcomp(); renderComentarios(); renderEvolucao(); renderCidades(); renderAtivacao(); renderHoje(); registrarUso(); renderFoot(); icons();
 }
 
@@ -1202,13 +1204,136 @@ function renderHero(pz){
   return { fora };
 }
 
+// ================= Dezembro: meta de respostas por ER + CSAT TOTAL do mês >= nota mínima
+function dezCalc(){
+  const Z = D.dezembro; if (!Z) return null;
+  const mes = Z.mes, ini = mes + '-01';
+  const ultimoDia = new Date(Date.UTC(+mes.slice(0,4), +mes.slice(5,7), 0)).getUTCDate();
+  const dias = Array.from({length: ultimoDia}, (_, i) => mes + '-' + String(i+1).padStart(2,'0'));
+  const fimMes = dias[dias.length-1];
+  const aberto = (iso) => new Date(iso + 'T12:00:00Z').getUTCDay() !== 0 && !(Z.feriados||[]).includes(iso);
+  const abertos = dias.filter(aberto);
+  const hoje = D.parcial ? D.parcial.dia : (() => { const d = new Date(D.corte + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+1); return d.toISOString().slice(0,10); })();
+  const ontem = D.corte;
+  const semanaDe = (iso) => Math.min(4, Math.floor((+iso.slice(8,10) - 1) / 7) + 1);   // 01–07, 08–14, 15–21, 22–fim
+  const semAtual = hoje < ini ? 1 : semanaDe(hoje > fimMes ? fimMes : hoje);
+  const dimsOk = (d) => d !== 'ent' || S.entrega;
+  const ers = Object.keys(CFG.pracas[S.praca].unidades).filter((c) => Z.metas[c] && fU(c));
+  const porDia = {}; ers.forEach((c) => porDia[c] = {});
+  for (const l of D.linhas) {
+    const c = String(l[1]); if (!porDia[c] || l[0] < ini || l[0] > fimMes) continue;
+    const o = porDia[c][l[0]] = porDia[c][l[0]] || { resp:0, n:{sup:0,er:0,ent:0}, p:{sup:0,er:0,ent:0} };
+    DIMS3.forEach((d, k) => { const a = l[2+k]; o.n[d] += a.reduce((x,y)=>x+y,0); o.p[d] += a[3] + a[4]; });
+  }
+  // respostas do dia = maior contagem entre as dimensões (cada pesquisa responde pelo menos uma)
+  ers.forEach((c) => Object.values(porDia[c]).forEach((o) => { o.resp = Math.max(o.n.sup, o.n.er, o.n.ent); }));
+  const csatDe = (os) => { const v = DIMS3.filter(dimsOk).map((d) => { const n = os.reduce((a,o)=>a+o.n[d],0); return n>0 ? os.reduce((a,o)=>a+o.p[d],0)/n : null; }).filter((x)=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; };
+  const restHoje = abertos.filter((d) => d >= hoje).length;           // dias abertos de hoje até o fim
+  const hojeAberto = abertos.includes(hoje);
+  const decorridos = abertos.filter((d) => d <= ontem).length;
+  const linha = (c) => {
+    const m = Z.metas[c], pd = porDia[c], os = Object.entries(pd);
+    const real = os.reduce((a,[,o])=>a+o.resp,0);
+    const realOntem = os.filter(([d])=>d<=ontem).reduce((a,[,o])=>a+o.resp,0);
+    const hojeR = pd[hoje] ? pd[hoje].resp : 0;
+    const semR = os.filter(([d])=>semanaDe(d)===semAtual).reduce((a,[,o])=>a+o.resp,0);
+    const falta = Math.max(0, m.mes - realOntem);
+    const metaHoje = hojeAberto && restHoje > 0 ? Math.ceil(falta / restHoje) : 0;
+    const esperado = m.mes * decorridos / Math.max(1, abertos.length);
+    const proj = decorridos > 0 ? realOntem / decorridos * abertos.length : null;
+    const csat = csatDe(os.map(([,o])=>o));
+    const det = os.reduce((a,[,o])=>a + DIMS3.filter(dimsOk).reduce((s,d)=>s + o.n[d] - o.p[d], 0), 0);
+    return { c, m, real, realOntem, hojeR, semR, falta, metaHoje, esperado, proj, csat, det,
+      atMes: m.mes>0 ? real/m.mes : null, atRitmo: esperado>0 ? realOntem/esperado : null, atHoje: metaHoje>0 ? hojeR/metaHoje : null, atSem: m.semana>0 ? semR/m.semana : null };
+  };
+  const L = ers.map(linha);
+  const serie = dias.map((d) => ({ d, aberto: aberto(d), resp: ers.reduce((a,c)=>a+(porDia[c][d]?porDia[c][d].resp:0),0) }));
+  const tot = { m: { mes: L.reduce((a,x)=>a+x.m.mes,0), semana: L.reduce((a,x)=>a+x.m.semana,0), dia: L.reduce((a,x)=>a+x.m.dia,0) } };
+  ['real','realOntem','hojeR','semR','falta','metaHoje','esperado','det'].forEach((k) => tot[k] = L.reduce((a,x)=>a+x[k],0));
+  tot.proj = decorridos > 0 ? tot.realOntem / decorridos * abertos.length : null;
+  tot.csat = csatDe(ers.flatMap((c)=>Object.values(porDia[c])));
+  tot.atMes = tot.m.mes>0 ? tot.real/tot.m.mes : null; tot.atRitmo = tot.esperado>0 ? tot.realOntem/tot.esperado : null;
+  tot.atHoje = tot.metaHoje>0 ? tot.hojeR/tot.metaHoje : null; tot.atSem = tot.m.semana>0 ? tot.semR/tot.m.semana : null;
+  return { Z, L, tot, serie, abertos, hoje, ontem, hojeAberto, restHoje, decorridos, semAtual, fimMes };
+}
+function statusDez(x, Z){
+  if (!x.m.mes) return ['na','Sem meta'];
+  const q = x.csat == null ? null : x.csat >= Z.nota_min - 1e-9;
+  const v = x.atRitmo == null ? null : x.atRitmo >= 0.95;
+  if (q === false && v === false) return ['bad','Volume e nota abaixo'];
+  if (q === false) return ['bad','Nota abaixo de ' + fP(Z.nota_min,0)];
+  if (v === false) return [x.atRitmo >= 0.7 ? 'warn' : 'bad', 'Volume abaixo do ritmo'];
+  if (x.real === 0) return ['na','Sem respostas'];
+  return ['ok','No ritmo'];
+}
+function renderDezembro(){
+  const el = $('vDez'); const K = dezCalc();
+  if (!K) { if (el) el.innerHTML = '<section class="card"><p class="sub">Sem configuração de dezembro nos dados.</p></section>'; return 0; }
+  const { Z, L, tot } = K, nm = Z.nota_min;
+  const parcialTxt = D.parcial && D.parcial.dia === K.hoje ? ` até ${esc(D.parcial.ate)}` : '';
+  if (S.view === 'dez') {
+    $('hData').textContent = `Dezembro · base até ${fD(K.ontem)} · ${K.restHoje} dias abertos até ${fD(K.fimMes)}`;
+    $('hMeta').textContent = `Meta ${fI(tot.m.mes)} respostas a ${fP(nm,0)}`;
+    const gapQ = tot.csat == null ? null : nm - tot.csat;
+    const pos = (v) => Math.max(0, Math.min(100, (v-0.8)/0.2*100));
+    const projOk = tot.proj != null && tot.proj >= tot.m.mes;
+    $('kpis').innerHTML =
+      kpi(`CSAT TOTAL de dezembro · ${filtrado() ? esc(nomeFiltro()) : 'praça'}`, fP(tot.csat), 'gauge', gapQ>0?'t-destructive':'t-primary',
+        `<span class="delta ${gapQ==null?'flat':gapQ>0?'down':'up'}">${gapQ==null?'sem respostas':(gapQ>0?'−':'+')+fPP(Math.abs(gapQ))}</span><span>mínimo ${fP(nm,0)} · ${fI(tot.det)} notas 1–3 no mês</span>`,
+        tot.csat!=null ? `<div class="prog" aria-hidden="true"><i class="${gapQ>0?'bad':''}" style="width:${pos(tot.csat)}%"></i><b style="left:${pos(nm)}%"></b></div>` : '') +
+      kpi('Respostas no mês', `${fI(tot.real)} <small>de ${fI(tot.m.mes)}</small>`, 'check-check', 't-primary',
+        `<span class="delta ${deltaCls(tot.atRitmo)}">${pctAting(tot.atRitmo)} do ritmo</span><span>${pctAting(tot.atMes)} da meta do mês · esperado até ontem ${fI(tot.esperado)}</span>`,
+        `<div class="prog" aria-hidden="true"><i style="width:${Math.min(100,(tot.atMes||0)*100)}%"></i><b style="left:${Math.min(100, tot.esperado/Math.max(1,tot.m.mes)*100)}%"></b></div>`) +
+      kpi(`Meta de hoje · ${dow(K.hoje)} ${fD(K.hoje)}`, K.hojeAberto ? `${fI(tot.metaHoje)} <small>respostas</small>` : '<small>loja fechada</small>', 'target', 't-accent',
+        `<span class="delta ${deltaCls(tot.atHoje)}">hoje${parcialTxt}: ${fI(tot.hojeR)}</span><span>${pctAting(tot.atHoje)} da meta · faltam ${fI(tot.falta)} em ${K.restHoje} dias abertos</span>`) +
+      kpi(`Semana ${K.semAtual} · projeção do mês`, `${fI(tot.semR)} <small>de ${fI(tot.m.semana)} na semana</small>`, 'trending-up', projOk ? 't-primary' : 't-destructive',
+        `<span class="delta ${projOk?'up':'down'}">projeção ${tot.proj==null?'—':fI(tot.proj)} respostas</span><span>${projOk ? 'fecha a meta' : 'não fecha'} no ritmo atual (${tot.proj==null?'—':f1(tot.realOntem/Math.max(1,K.decorridos))}/dia aberto)</span>`);
+  }
+  if (!el) return 0;
+  const ord = L.slice().sort((a,b) => b.m.mes - a.m.mes);
+  const linha = (x, nome, cls) => { const [sc, sl] = statusDez(x, Z);
+    return `<tr${cls?` class="${cls}"`:''}><td>${nome}</td><td class="n"><b>${fI(x.m.mes)}</b></td><td class="n">${fI(x.m.semana)}</td><td class="n">${fI(x.m.dia)}</td>
+      <td class="n">${fI(x.real)}</td><td><div class="minib"><div class="hb2"><i class="${(x.atRitmo||0)>=0.95?'ok':(x.atRitmo||0)>=0.7?'warn':''}" style="width:${Math.min(100,(x.atMes||0)*100)}%"></i></div><b>${pctAting(x.atMes)}</b></div></td>
+      <td class="n">${fI(x.semR)} <span class="muted">/ ${fI(x.m.semana)}</span></td>
+      <td class="n">${K.hojeAberto ? fI(x.metaHoje) : '—'}</td><td class="n">${fI(x.hojeR)}</td>
+      <td class="n"><b class="${x.csat==null?'':x.csat>=nm-1e-9?'c-ok':'c-bad'}">${fP(x.csat)}</b></td><td class="n">${fI(x.det)}</td>
+      <td><span class="badge ${sc}">${sl}</span></td></tr>`; };
+  const fora = L.filter((x) => ['bad','warn'].includes(statusDez(x, Z)[0])).length;
+  // gráfico diário
+  const W = 760, H = 180, pb = 22, pt = 14, n = K.serie.length, bw = W / n;
+  const metaDia = tot.m.dia, max = Math.max(1, metaDia * 1.25, ...K.serie.map((s)=>s.resp));
+  const Y = (v) => H - pb - v / max * (H - pb - pt);
+  let g = K.serie.map((s, i) => { const h = (H - pb) - Y(s.resp), x = i*bw + 2;
+    const cor = !s.aberto ? 'var(--axis)' : s.d === K.hoje ? 'var(--warn)' : s.d > K.hoje ? 'transparent' : s.resp >= metaDia ? 'var(--primary)' : 'var(--crit)';
+    return `<rect x="${x.toFixed(1)}" y="${(H-pb-h).toFixed(1)}" width="${(bw-4).toFixed(1)}" height="${Math.max(s.resp>0?2:0,h).toFixed(1)}" rx="3" fill="${cor}"/>`
+      + (s.resp>0 ? `<text x="${(x+(bw-4)/2).toFixed(1)}" y="${(H-pb-h-3).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="var(--ink-2)">${s.resp}</text>` : '')
+      + `<text x="${(x+(bw-4)/2).toFixed(1)}" y="${H-6}" text-anchor="middle" font-size="9.5" fill="${s.aberto?'var(--muted)':'var(--axis)'}">${+s.d.slice(8,10)}</text>`; }).join('');
+  g += `<line x1="0" x2="${W}" y1="${Y(metaDia).toFixed(1)}" y2="${Y(metaDia).toFixed(1)}" stroke="var(--crit)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${W-2}" y="${(Y(metaDia)-4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="var(--crit-ink)">${fI(metaDia)}/dia aberto</text>`;
+  g += `<line x1="0" x2="${W}" y1="${H-pb}" y2="${H-pb}" stroke="var(--axis)"/>`;
+  el.innerHTML = `
+  <section class="card">
+    <div class="card-hd"><div class="hl"><span class="icchip t-accent"><i data-lucide="calendar-check"></i></span><div><h2>Meta de respostas por ER e por pesquisa (base: ${fI(tot.m.mes)} respostas a ${fP(nm,0)})</h2>
+      <p>Dezembro · o CSAT TOTAL do mês (só respostas de dezembro) precisa fechar em ${fP(nm,0)} · semana ${K.semAtual} de 4 · ${K.abertos.length} dias abertos (seg. a sáb., sem feriados)</p></div></div></div>
+    <div class="tw"><table class="tdez"><thead><tr><th>ER</th><th class="n">Respostas no mês</th><th class="n">Por semana (4)</th><th class="n">Por dia aberto</th><th class="n">Realizado</th><th>% do mês</th><th class="n">Semana ${K.semAtual}</th><th class="n">Meta hoje</th><th class="n">Hoje${parcialTxt}</th><th class="n">CSAT mês</th><th class="n">Notas 1–3</th><th>Status</th></tr></thead><tbody>
+      ${ord.map((x) => linha(x, `<b>${esc(nomeU(x.c))}</b>${x.m.fonte==='proporcional' ? ` <span class="chip" title="Meta calculada: ${fI(x.m.nov)} respostas em novembro × ${f1(Z.fator)} (mesma escala da tabela de São Luís)">calculada</span>` : ''}`)).join('')}
+      ${ord.length > 1 ? linha(tot, filtrado() ? 'Total' : 'Praça', 'tot') : ''}
+    </tbody></table></div>
+    <p class="sub" style="margin-top:8px">Meta de hoje = o que falta até ontem ÷ dias abertos restantes (com hoje). Status compara o realizado com o esperado até ontem e a nota do mês com ${fP(nm,0)}.${L.some((x)=>x.m.fonte==='proporcional') ? ` Metas marcadas "calculada": respostas de novembro × ${f1(Z.fator)}.` : ''}</p>
+  </section>
+  <section class="card">
+    <div class="card-hd"><div class="hl"><span class="icchip t-primary"><i data-lucide="chart-column"></i></span><div><h2>Respostas por dia em dezembro</h2><p>${filtrado() ? esc(nomeFiltro()) : 'Praça ' + esc(CFG.pracas[S.praca].nome)} · verde bateu a meta do dia, vermelho abaixo, amarelo é hoje (parcial), cinza é dia fechado</p></div></div></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Respostas por dia em dezembro contra a meta de ${fI(metaDia)} por dia aberto">${g}</svg>
+  </section>`;
+  return fora;
+}
+
 function renderVTabs(fora){
-  const tabs = [['plano','list-checks','Plano do dia', fora], ['evol','chart-line','Evolução', null], ['cid','map-pin','Cidades', null], ['ativ','megaphone','Ativação', null], ['coment','message-square-text','Comentários e focos', null], ['sim','sliders-horizontal','Simulações', null], ['uso','activity','Uso', null]];
+  const tabs = [['dez','calendar-check','Dezembro', DEZ_FORA], ['plano','list-checks','Novembro · 89%', fora], ['evol','chart-line','Evolução', null], ['cid','map-pin','Cidades', null], ['ativ','megaphone','Ativação', null], ['coment','message-square-text','Comentários e focos', null], ['sim','sliders-horizontal','Simulações', null], ['uso','activity','Uso', null]];
   $('vtabs').innerHTML = tabs.map(([k,ic,l,c]) => `<button type="button" class="tab${S.view===k?' on':''}" data-v="${k}" aria-pressed="${S.view===k}"><i data-lucide="${ic}"></i>${l}${c?`<span class="cnt">${c}</span>`:''}</button>`).join('');
-  $('vtabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.view = b.dataset.v; salvar(); showView(); renderVTabs(fora); icons(); };
+  $('vtabs').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const era = S.view; S.view = b.dataset.v; salvar(); if ((era === 'dez') !== (S.view === 'dez')) { render(); return; } showView(); renderVTabs(fora); icons(); };
   showView();
 }
-function showView(){ $('vUso').hidden = S.view!=='uso'; if (S.view === 'uso') renderUso(); if (S.view === 'ativ' && typeof carregarAcionamentos === 'function' && AT_SYNC.quando && (Date.now() - Date.parse(AT_SYNC.quando)) > 60000) carregarAcionamentos(); $('vAtiv').hidden = S.view!=='ativ'; $('vCid').hidden = S.view!=='cid'; $('vEvol').hidden = S.view!=='evol'; $('vComent').hidden = S.view!=='coment'; $('vPlano').hidden = S.view!=='plano'; $('vSim').hidden = S.view!=='sim'; }
+function showView(){ $('vUso').hidden = S.view!=='uso'; if (S.view === 'uso') renderUso(); if (S.view === 'ativ' && typeof carregarAcionamentos === 'function' && AT_SYNC.quando && (Date.now() - Date.parse(AT_SYNC.quando)) > 60000) carregarAcionamentos(); $('vAtiv').hidden = S.view!=='ativ'; $('vCid').hidden = S.view!=='cid'; $('vEvol').hidden = S.view!=='evol'; $('vComent').hidden = S.view!=='coment'; $('vPlano').hidden = S.view!=='plano'; $('vDez').hidden = S.view!=='dez'; $('vSim').hidden = S.view!=='sim'; }
 function icons(){ try { if (window.lucide) window.lucide.createIcons(); } catch(e){} }
 
 // ================= CSAT agregado de grupos e projeção
