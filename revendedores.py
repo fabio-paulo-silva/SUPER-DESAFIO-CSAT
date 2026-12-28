@@ -191,6 +191,17 @@ def montar(pasta, df_survey, codigos, cidade_idx):
         # entra quem está ativo (I, R, A0) ou tem pedido no ciclo
         b = b[b[c_atv].str.strip().isin(ATIVOS) | b["k"].map(lambda k: (k, ciclo) in conv)]
         b = b.drop_duplicates("k")
+        if ciclo == ciclos[-1] and len(ciclos) > 1:
+            # ciclo recém-aberto: quem já comprou e ainda não está na base entra com o cadastro do ciclo anterior (A0)
+            ant = bases[ciclos[-2]][0].copy()
+            if all(c in ant.columns for c in (c_er, c_rev, c_atv)):
+                ant["k"] = ant[c_rev].astype(str).str.strip().str.lstrip("0")
+                tem = set(b["k"])
+                ant = ant[ant[c_er].isin(codigos) & ant["k"].map(lambda k: (k, ciclo) in conv and k not in tem)]
+                ant = ant.drop_duplicates("k")
+                ant[c_atv] = "A0"
+                print(f"ciclo {ciclo}: {len(b)} da base do ciclo + {len(ant)} compradores com cadastro do ciclo {ciclos[-2]}")
+                b = pd.concat([b, ant], ignore_index=True)
 
         s = todas[todas["ciclo"].astype(str).str.strip() == ciclo].copy()
         s = s.sort_values("dia").drop_duplicates("k", keep="first")
@@ -211,10 +222,9 @@ def montar(pasta, df_survey, codigos, cidade_idx):
                           ci, row[c_atv].strip(),
                           (_fone(row.get(c_fone)) if c_fone else None) or fone_base.get(k) or fone_pesq.get(k),
                           rsp[0] if rsp else None, nota, ciclo, npd, cv])
-            if ciclo == ciclos[-1]:
-                a = agg.setdefault((row[c_er], ci), [0, 0])
-                a[0] += 1
-                a[1] += 1 if rsp else 0
+            a = agg.setdefault(ciclo, {}).setdefault((row[c_er], ci), [0, 0])
+            a[0] += 1
+            a[1] += 1 if rsp else 0
         cl = lista[n0:]
         hoje = dt.date.today().isoformat()
         fim = lambda c: (dt.date.fromisoformat(c) + dt.timedelta(days=VALIDADE)).isoformat()
@@ -225,8 +235,10 @@ def montar(pasta, df_survey, codigos, cidade_idx):
               f"sem resposta: {len(ativas)} com pesquisa ativa, {len(pend) - len(ativas)} expirada ou sem pedido · "
               f"{sum(1 for x in ativas if x[5])} ativas com celular")
 
-    ultimo = ciclos[-1]
-    publico = {"ciclo": ultimo, "por_er_cidade": [[er, ci, a[0], a[1]] for (er, ci), a in agg.items()]}
+    # ciclo que abre no painel: o mais recente que já tem resposta (um ciclo recém-aberto não vira padrão vazio)
+    com_resp = {x[8] for x in lista if x[6]}
+    ultimo = max(com_resp) if com_resp else ciclos[-1]
+    publico = {"ciclo": ultimo, "por_er_cidade": [[er, ci, a[0], a[1]] for (er, ci), a in agg.get(ultimo, {}).items()]}
     local = {"ciclo": ultimo, "ciclos": ciclos, "validade": VALIDADE, "dias_convite": DIAS_CONVITE,
              "pedidos_ate": ped["fat"].max().strftime("%Y-%m-%d") if ped is not None and len(ped) else None,
              "arquivo": ", ".join(arquivos), "com_fone": sum(1 for x in lista if x[5]),

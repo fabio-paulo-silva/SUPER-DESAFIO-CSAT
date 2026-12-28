@@ -113,6 +113,7 @@ def completar_pracas():
     import unicodedata
     arq = glob.glob(os.path.join(PASTA, "dCentros", "*.xlsx"))[0]
     c = pd.read_excel(arq)
+    c = c.iloc[:, :7]   # só a tabela de lojas; ignora anotações nas colunas ao lado
     c.columns = ["cod", "loja", "praca", "gvo", "gcvo", "grvo", "canal"]
     c = c[c["canal"].isin(CANAIS_DESAFIO) & c["cod"].notna()]
     ja = {cod for pr in CONFIG["pracas"].values() for cod in pr["unidades"]}
@@ -171,6 +172,7 @@ def ler_export(caminho):
 def ler_centros():
     arq = glob.glob(os.path.join(PASTA, "dCentros", "*.xlsx"))[0]
     c = pd.read_excel(arq)
+    c = c.iloc[:, :7]   # só a tabela de lojas; ignora anotações nas colunas ao lado
     c.columns = ["cod", "loja", "praca", "gvo", "gcvo", "grvo", "canal"]
     c["cod"] = pd.to_numeric(c["cod"], errors="coerce")
     def nome(s):
